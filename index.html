@@ -182,7 +182,15 @@ const getP=code=>{const p=P.find(x=>x.code===code);return p&&inScope(p)?p:null};
 const canSeeDossiers=()=>S.user.r==='admin'||S.user.r==='cert';
 const dosVisible=()=>D.filter(d=>getP(d.code)&&(d.campagne||CAMP.base)===(CAMP.view||CAMP.cur));
 const dupKey=p=>norm(p.nom)+'|'+norm(p.prenoms)+'|'+norm(p.village);
-const isDup=p=>visible().filter(x=>dupKey(x)===dupKey(p)).length>1;
+let DBL=null;
+/* doublons possibles : même nom et prénoms (ordre indifférent), même CNI ou même téléphone */
+function doublons(){if(DBL)return DBL;const idx=new Map(),res=new Map();
+  visible().forEach(p=>{const nom=norm(p.nom+' '+p.prenoms).split(/\s+/).filter(Boolean).sort().join(' '),cni=norm(p.cni).replace(/[^a-z0-9]/g,''),tel=String(p.tel||'').replace(/\D/g,'');
+    [['même nom',nom],['même CNI',cni.length>5?cni:''],['même téléphone',tel.length>=8&&!/^0+$/.test(tel)?tel:'']].forEach(([r,v])=>{if(!v)return;const k=r+'|'+v;(idx.get(k)||idx.set(k,[]).get(k)).push(p)})});
+  idx.forEach((L,k)=>{if(L.length<2)return;const r=k.split('|')[0];L.forEach(a=>L.forEach(b=>{if(a===b)return;const m=res.get(a.code)||res.set(a.code,new Map()).get(a.code);(m.get(b.code)||m.set(b.code,{p:b,r:new Set()}).get(b.code)).r.add(r)}))});
+  return DBL=res}
+const isDup=p=>doublons().has(p.code);
+const jumeaux=p=>[...(doublons().get(p.code)||new Map()).values()].map(x=>`<span style="display:block;color:var(--warn)">↔ ${esc([...x.r].join(', '))} : <b>${esc(x.p.nom)} ${esc(x.p.prenoms)}</b> · ${esc(x.p.code)} · ${esc(x.p.village)} · ${x.p.sup} ha · ${esc(x.p.tel||'sans téléphone')}</span>`).join('');
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>t.hidden=true,4200)}
 
 /* ---------- Rendu général ---------- */
@@ -244,6 +252,7 @@ function idb(){return new Promise((ok,ko)=>{const r=indexedDB.open('collecte',1)
 function idbGet(){return idb().then(db=>new Promise((ok,ko)=>{const q=db.transaction('s').objectStore('s').get(KEY);q.onsuccess=()=>ok(q.result);q.onerror=()=>ko(q.error)}))}
 let pt;function persist(){clearTimeout(pt);pt=setTimeout(()=>{idb().then(db=>{db.transaction('s','readwrite').objectStore('s').put({P,D,H,Q,I:INS,X:DEL,Z:RST,form:S.form,formCode:S.formCode,online:S.online,user:FB?S.user:null,uid:S.uid||''},KEY)}).catch(()=>{})},300)}
 function render(){
+  DBL=null;P.forEach(p=>{if(p.village)p.section=p.village});
   persist();
   if(FB&&!S.user){$('#swap').hidden=!(FB&&S.user);$('#net').textContent=S.online?'📶 En ligne':'✈️ Hors ligne';['#tabs','#kpi','#scope','#user'].forEach(q=>$(q).innerHTML='');$('#main').innerHTML=vLogin();return}
   const u=S.user;
@@ -273,9 +282,10 @@ function vKpi(){
 /* ---------- Producteurs ---------- */
 function vProd(){
   const hidden=P.find(p=>!inScope(p));
-  const dups=new Set(visible().filter(isDup).map(dupKey)).size;
+  const dups=scoped().filter(isDup).length,secs=[...new Set(visible().map(p=>p.section).filter(Boolean))].sort();
   return `
-  ${dups?`<div class="note"><b>${dups} doublon(s) possible(s)</b> détecté(s) : même nom, mêmes prénoms, même village.</div>`:''}
+  ${dups?`<div class="note"><b>${dups} fiche(s) en doublon possible</b> (nom, CNI ou téléphone identique). <label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="dbl" style="width:auto" ${S.dbl?'checked':''}> Voir seulement les doublons</label></div>`:''}
+  <label class="fld" style="margin-bottom:10px"><span>Section (village)</span><select data-act="sec"><option value="all">Toutes les sections</option>${secs.map(x=>`<option ${S.sec===x?'selected':''}>${esc(x)}</option>`).join('')}</select></label>
   ${FB&&S.user.r==='admin'?'<div class="row" style="margin-bottom:10px"><label class="b alt sm" style="cursor:pointer">Importer des producteurs (CSV)<input type="file" accept=".csv,text/csv,text/plain" data-act="csv" hidden></label></div>':''}<div class="split"><div class="panel"><div class="fld"><span>Rechercher par code, nom, prénoms ou localité</span><input id="q" type="search" value="${esc(S.q)}" placeholder="Code, nom ou localité" data-act="q"></div>
   <div class="list" id="list"></div>
   ${hidden&&S.user.r!=='admin'&&S.user.r!=='cert'?`<div class="row" style="margin-top:12px"><button class="b alt sm" data-act="probe" data-v="${hidden.code}">Tester l'accès à ${hidden.code} (autre ${S.user.r==='enq'?'village':'section'})</button></div>`:''}</div>
@@ -283,11 +293,12 @@ function vProd(){
 }
 function renderList(){
   const q=norm(S.q.trim());
-  const rows=visible().filter(p=>!q||norm(p.code+' '+p.nom+' '+p.prenoms+' '+p.village+' '+p.ccc).includes(q));
+  DBL=null;const rows=scoped().filter(p=>(!S.dbl||isDup(p))&&(!q||norm(p.code+' '+p.nom+' '+p.prenoms+' '+p.village+' '+p.ccc).includes(q)));
+  if(S.dbl)rows.sort((a,b)=>norm(a.nom+a.prenoms).localeCompare(norm(b.nom+b.prenoms)));
   $('#list').innerHTML=rows.length?rows.map(p=>`<button class="item" data-act="open" data-v="${p.code}" aria-current="${S.sel===p.code}">
     <span><span class="nm">${esc(p.nom)} ${esc(p.prenoms)}</span> <span class="code">${p.code}</span></span>
     <span>${p.enq==='fait'?'<span class="pill p-ok">Enquêté</span>':p.enq==='incomplet'?'<span class="pill p-warn">Incomplet</span>':'<span class="pill p-n">À faire</span>'}</span>
-    <span class="sub">${esc(p.village)} · ${p.sup} ha · ${p.parc} parcelle(s)${missing(p).length?' · <b style="color:var(--warn)">'+missing(p).length+' info(s) manquante(s)</b>':''}${isDup(p)?' · <b style="color:var(--warn)">doublon possible</b>':''}</span></button>`).join(''):`<p class="muted">Aucun producteur trouvé dans votre périmètre.</p>`;
+    <span class="sub">${esc(p.village)} · ${p.sup} ha · ${p.parc} parcelle(s)${missing(p).length?' · <b style="color:var(--warn)">'+missing(p).length+' info(s) manquante(s)</b>':''}</span>${jumeaux(p)}</button>`).join(''):`<p class="muted">Aucun producteur trouvé dans votre périmètre.</p>`;
 }
 function vFiche(){
   const p=getP(S.sel);
@@ -296,7 +307,7 @@ function vFiche(){
   const sv=p.survey;
   return `<div class="panel"><div class="row" style="justify-content:space-between"><div><h2>${esc(p.nom)} ${esc(p.prenoms)}</h2><span class="code muted">${p.code}</span></div>
   <div class="row"><button class="b alt sm" data-act="edit">Corriger la fiche</button><button class="b sm" data-act="startEnq">${p.enq==='fait'?'Refaire l\'enquête':'Démarrer l\'enquête'}</button></div></div>
-  ${isDup(p)?'<div class="note">Un autre producteur porte le même nom et les mêmes prénoms dans cette localité. Vérifiez qu\'il ne s\'agit pas d\'un doublon.</div>':''}
+  ${isDup(p)?`<div class="note"><b>Doublon possible avec :</b>${jumeaux(p)}</div>`:''}
   ${missing(p).length?'<div class="note"><b>'+missing(p).length+' information(s) manquante(s). Objectif : fiche complète à 100 %.</b><br>'+missing(p).map(m=>m[1]).join(' · ')+'<br><span class="small muted">Si le producteur n\'a pas le document, documentez la démarche en cours (ex : enregistrement auprès de la délégation CCC) dans la correction de fiche.</span></div>':'<div class="note info">Fiche complète : objectif atteint.</div>'}
   <dl><dt>Matricule CCC</dt><dd>${esc(p.ccc)||'<span class="pill p-warn">À documenter auprès de la délégation CCC</span>'}</dd><dt>N° CNI</dt><dd>${cniShow(p.cni)}</dd><dt>Photos CNI</dt><dd>${[['Recto',p.cniPhoto],['Verso',p.cniVerso]].map(x=>x[1]?'<figure style="margin:0 8px 6px 0;display:inline-block"><img src="'+x[1]+'" alt="CNI '+x[0]+'" style="max-width:150px;border-radius:6px;border:1px solid var(--line);display:block"><figcaption class="small muted">'+x[0]+'</figcaption></figure>':'<div class="muted">'+x[0]+' non capturé</div>').join('')}</dd><dt>Sexe</dt><dd>${p.sexe==='F'?'Femme':'Homme'}</dd><dt>Téléphone</dt><dd>${esc(p.tel)||'<span class="muted">Non renseigné</span>'}</dd>
   <dt>Section</dt><dd>${esc(p.section)}</dd><dt>Localité</dt><dd>${esc(p.village)}</dd>
@@ -1133,7 +1144,7 @@ function plan(){const m=RG.map;let nw=0,up=0,bad=0;const codes=new Set(P.map(p=>
 function appliquer(){const m=RG.map;let nw=0,up=0,bad=0;const vu=new Set();
  RG.rows.forEach(r=>{const g=k=>cell(r,m[k]),code=g('code'),nom=g('nom');if(!code||!nom||vu.has(code)){bad++;return}vu.add(code);
   const raw={};RG.hdr.forEach((h,i)=>{if(h)raw[h]=r[i]===undefined?'':r[i]});
-  const o={nom:nom.toUpperCase(),prenoms:g('prenoms'),sexe:/^[MH]/i.test(g('sexe'))?'M':'F',tel:g('tel'),village:g('village'),section:g('section'),camp:g('camp'),sup:parseFloat(g('sup').replace(',','.'))||0,parc:parseInt(g('parc'),10)||0,ccc:g('ccc').toUpperCase(),cni:g('cni').toUpperCase()};
+  const o={nom:nom.toUpperCase(),prenoms:g('prenoms'),sexe:/^[MH]/i.test(g('sexe'))?'M':'F',tel:g('tel'),village:g('village'),section:g('village')||g('section'),camp:g('camp'),sup:parseFloat(g('sup').replace(',','.'))||0,parc:parseInt(g('parc'),10)||0,ccc:g('ccc').toUpperCase(),cni:g('cni').toUpperCase()};
   if(RG.gps&&RG.gps[code])o.gps=RG.gps[code];
    if(RG.ong&&RG.ong[code])o.ong=RG.ong[code];
    const l=P.find(p=>p.code===code);
@@ -1394,6 +1405,7 @@ const c=document.createElement('style');c.textContent=`body.archive [data-act=ed
 .arch{background:var(--warn-soft);border:1px solid var(--warn);border-radius:12px;padding:10px 14px;margin:8px 0;display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}`;document.head.appendChild(c);
 const ALLOW_ACT=['tab','open','sec','vil','q','net','probe'],ALLOW_PM=['view','close','cancel'],ALLOW_QI=['open','back'];
 const isArch=()=>!!(S.camp&&S.camp!==CAMP.cur&&CAMP.list.includes(S.camp));
+document.addEventListener('change',e=>{if(e.target.id==='dbl'){S.dbl=e.target.checked;render()}});
 document.addEventListener('click',e=>{if(!isArch())return;const t=e.target;
  const a=t.closest('[data-act]'),pm=t.closest('[data-pm]'),qi=t.closest('[data-qi]'),cp=t.closest('[data-camp]'),tm=t.closest('[data-tm]');
  const block=(a&&!ALLOW_ACT.includes(a.dataset.act))||(pm&&!ALLOW_PM.includes(pm.dataset.pm))||(qi&&!ALLOW_QI.includes(qi.dataset.qi))||cp||tm||t.id==='en_save';
