@@ -704,26 +704,33 @@ function znHit(q){if(!ZN||!q||!q.length)return[];const la=q.map(x=>x[0]),lo=q.ma
 const znTxt=l=>l.length?l.join(' ; '):'';
 
 /* ---- Carte SVG (fond OpenStreetMap seulement si connecté) ---- */
-function mapSvg(polys,cur,pos,acc){
- const all=[...polys.flatMap(x=>x.q),...cur,...(pos?[pos]:[])];
- if(!all.length)return '<div class="muted" style="padding:60px 12px;text-align:center;background:#e8eee9;border-radius:8px">En attente du signal GPS…</div>';
+let MAPV={z:16,c:[6.1,-5.9],W:340,H:300};
+window.mapEtat=()=>MAPV;
+const unproj=(x,y,z)=>{const n=256*2**z;return[Math.atan(Math.sinh(Math.PI*(1-2*y/n)))*180/Math.PI,x/n*360-180]};
+function mapSvg(polys,cur,pos,acc,o){o=o||{};
+ let all=[...polys.flatMap(x=>x.q),...cur,...(pos?[pos]:[])],attente=false;
+ if(!all.length){const g=gpsOf(getP(PM.code)),fb=g||[6.1,-5.9];all=[fb];attente=true;if(o.z==null)o=Object.assign({},o,{z:g?16:9,c:fb})}
  let la0=Math.min(...all.map(p=>p[0])),la1=Math.max(...all.map(p=>p[0])),lo0=Math.min(...all.map(p=>p[1])),lo1=Math.max(...all.map(p=>p[1]));
  const sp=.0005,cx=(lo0+lo1)/2,cy=(la0+la1)/2;if(lo1-lo0<sp){lo0=cx-sp/2;lo1=cx+sp/2}if(la1-la0<sp){la0=cy-sp/2;la1=cy+sp/2}
- const W=340,H=300;let z=18;while(z>2){if(mx(lo1,z)-mx(lo0,z)<=W*.8&&my(la0,z)-my(la1,z)<=H*.8)break;z--}
- const P=p=>[mx(p[1],z),my(p[0],z)],ccx=(mx(lo0,z)+mx(lo1,z))/2,ccy=(my(la0,z)+my(la1,z))/2,x0=ccx-W/2,y0=ccy-H/2,n=2**z;
+ const W=o.full?Math.round(innerWidth):340,H=o.full?Math.round(innerHeight):300;let z=18;while(z>2){if(mx(lo1,z)-mx(lo0,z)<=W*.8&&my(la0,z)-my(la1,z)<=H*.8)break;z--}
+ if(o.z!=null)z=o.z;
+ const cc=o.z!=null?(o.c||pos||cur[cur.length-1]||[(la0+la1)/2,(lo0+lo1)/2]):null;
+ const P=p=>[mx(p[1],z),my(p[0],z)],ccx=cc?mx(cc[1],z):(mx(lo0,z)+mx(lo1,z))/2,ccy=cc?my(cc[0],z):(my(la0,z)+my(la1,z))/2,x0=ccx-W/2,y0=ccy-H/2,n=2**z;
+ MAPV={z,c:unproj(ccx,ccy,z),W,H};
  let t='';if(!S.online)[z-4,z-2].forEach(z2=>{if(z2<3)return;const f=2**(z-z2),n2=2**z2,sz=256*f;for(let tx=Math.floor(x0/sz);tx<=Math.floor((x0+W)/sz);tx++)for(let ty=Math.floor(y0/sz);ty<=Math.floor((y0+H)/sz);ty++){if(ty<0||ty>=n2)continue;t+=`<image href="https://tile.openstreetmap.org/${z2}/${((tx%n2)+n2)%n2}/${ty}.png" x="${tx*sz}" y="${ty*sz}" width="${sz}" height="${sz}"/>`}});
  for(let tx=Math.floor(x0/256);tx<=Math.floor((x0+W)/256);tx++)for(let ty=Math.floor(y0/256);ty<=Math.floor((y0+H)/256);ty++){if(ty<0||ty>=n)continue;const wx=((tx%n)+n)%n;t+=`<image href="https://tile.openstreetmap.org/${z}/${wx}/${ty}.png" x="${tx*256}" y="${ty*256}" width="256" height="256"/>`}
  const pt=q=>q.map(p=>P(p).map(v=>v.toFixed(1)).join(',')).join(' ');
  if(ZN)ZN.forEach(zn=>zn.r.forEach(r=>{const a=P([r.bb[1],r.bb[2]]),b=P([r.bb[0],r.bb[3]]);if(b[0]<x0||a[0]>x0+W||b[1]<y0||a[1]>y0+H)return;const pn=/parc/i.test(zn.t);
   t+=`<polygon points="${pt(r.q)}" fill="${pn?'#7a1f1f':'#b3261e'}" fill-opacity=".16" stroke="${pn?'#7a1f1f':'#b3261e'}" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
   const cx=(a[0]+b[0])/2,cy=(a[1]+b[1])/2;if(cx>x0&&cx<x0+W&&cy>y0&&cy<y0+H)t+=`<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#7a1f1f" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(zn.n)}</text>`}));
- let s=`<svg viewBox="${x0.toFixed(1)} ${y0.toFixed(1)} ${W} ${H}" style="width:100%;height:300px;background:#e8eee9;border-radius:8px;display:block" role="img" aria-label="Carte de la parcelle">${t}`;
+ let s=`<svg viewBox="${x0.toFixed(1)} ${y0.toFixed(1)} ${W} ${H}" style="${o.full?'width:100%;height:100%;display:block;touch-action:none':'width:100%;height:300px;border-radius:8px;display:block'};background:#e8eee9" role="img" aria-label="Carte de la parcelle">${t}`;
  polys.forEach(x=>{if(x.q.length>=3)s+=`<polygon points="${pt(x.q)}" fill="${x.fill}" fill-opacity=".25" stroke="${x.stroke}" stroke-width="2" vector-effect="non-scaling-stroke"/>`});
  if(cur.length>=3)s+=`<polygon points="${pt(cur)}" fill="#1d6b49" fill-opacity=".2" stroke="#1d6b49" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
  else if(cur.length===2)s+=`<polyline points="${pt(cur)}" fill="none" stroke="#1d6b49" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
  cur.forEach((p,i)=>{const[a,b]=P(p);s+=`<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${i===cur.length-1?5:3}" fill="${i===0?'#b3261e':'#1d6b49'}" stroke="#fff" stroke-width="1"/>`});
  if(pos){const[a,b]=P(pos),mpp=156543.03392*Math.cos(pos[0]*K)/n,r=acc?Math.max(6,Math.min(acc/mpp,120)):0;if(r)s+=`<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${r.toFixed(1)}" fill="#2a6fdb" fill-opacity=".12" stroke="#2a6fdb" stroke-width="1" vector-effect="non-scaling-stroke"/>`;s+=`<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="6" fill="#2a6fdb" stroke="#fff" stroke-width="2"/>`}
- return s+'</svg>'+'<div class="small muted" style="margin-top:2px"><span style="color:#b3261e">▭ pointillés rouges</span> : forêt classée ou zone protégée (source WDPA) · Fond de carte © contributeurs OpenStreetMap'+(S.online?'':' · hors ligne : seules les zones déjà téléchargées s’affichent, le tracé reste visible')+'</div>'}
+ if(o.full)return s+'</svg>'+(attente?'<div style="position:absolute;left:50%;top:45%;transform:translateX(-50%);background:#fffc;padding:6px 10px;border-radius:8px;font-size:13px">En attente du signal GPS…</div>':'')+'<div style="position:absolute;right:6px;bottom:calc(84px + env(safe-area-inset-bottom,0px));font-size:10px;background:#fffc;padding:1px 4px;border-radius:4px">© OpenStreetMap · pointillés rouges : zone protégée</div>';
+ return s+'</svg>'+(attente?'<div class="small muted">En attente du signal GPS : la carte est centrée sur la région.</div>':'')+'<div class="small muted" style="margin-top:2px"><span style="color:#b3261e">▭ pointillés rouges</span> : forêt classée ou zone protégée (source WDPA) · Fond de carte © contributeurs OpenStreetMap'+(S.online?'':' · hors ligne : seules les zones déjà téléchargées s’affichent, le tracé reste visible')+'</div>'}
 
 /* ---- Ajout d'une parcelle à un producteur (point d'entrée unique) ---- */
 function addParcel(p,o){
@@ -744,13 +751,13 @@ const clearDraft=()=>{try{localStorage.removeItem(draftKey)}catch(e){}};
 function others(p,skip){return(p.parcelles||[]).filter((x,i)=>i!==skip).map(x=>({q:pairs(x.c),fill:'#6a4631',stroke:'#6a4631'}))}
 function pmOpen(code,view){znLoad();
  const p=getP(code);if(!p)return;
- Object.assign(PM,{code,pts:[],on:false,pos:null,acc:null,err:'',mode:view==null?'walk':'view',view:view==null?null:view,warn:0});
+ Object.assign(PM,{code,pts:[],on:false,pos:null,acc:null,err:'',mode:view==null?'walk':'view',view:view==null?null:view,warn:0,full:false,vz:null,vc:null,gest:0});
  if(view==null){try{const d=JSON.parse(localStorage.getItem(draftKey)||'null');if(d&&d.code===code&&d.pts&&d.pts.length){PM.pts=d.pts;PM.draftNom=d.nom||''}else PM.draftNom=''}catch(e){PM.draftNom=''}
   if(!navigator.geolocation)PM.err='La localisation n’est pas disponible sur cet appareil.';
   else{PM.wid=navigator.geolocation.watchPosition(pmFix,e=>{PM.err=e.code===1?'Localisation refusée : autorisez-la pour ce site dans les réglages du navigateur.':e.code===3?'Signal GPS trop lent : sortez à découvert.':'Position indisponible.';pmDraw()},{enableHighAccuracy:true,maximumAge:0,timeout:30000});
    try{navigator.wakeLock&&navigator.wakeLock.request('screen').then(l=>PM.wl=l).catch(()=>{})}catch(e){}}}
  pmRender()}
-function pmClose(){if(PM.wid!=null){navigator.geolocation.clearWatch(PM.wid);PM.wid=null}try{PM.wl&&PM.wl.release()}catch(e){}PM.wl=null;PM.on=false;ov().hidden=true;ov().innerHTML='';document.body.style.overflow=''}
+function pmClose(){if(PM.wid!=null){navigator.geolocation.clearWatch(PM.wid);PM.wid=null}try{PM.wl&&PM.wl.release()}catch(e){}PM.wl=null;PM.on=false;PM.full=false;ov().hidden=true;ov().innerHTML='';document.body.style.overflow=''}
 function pmFix(pos){const c=pos.coords,pt=[c.latitude,c.longitude];PM.pos=pt;PM.acc=c.accuracy;PM.err='';
  if(PM.on&&c.accuracy<=PM.minAcc){const l=PM.pts[PM.pts.length-1];if(!l||dist(l,pt)>=Math.max(5,c.accuracy*.7)){PM.pts.push(pt);saveDraft()}}pmDraw()}
 function pmStats(){const q=PM.pts,ha=areaHa(q),acc=PM.acc;
@@ -764,8 +771,36 @@ function pmStats(){const q=PM.pts,ha=areaHa(q),acc=PM.acc;
  ${PM.pos&&znHit([PM.pos]).length?'<div class="note crit">Vous êtes dans : <b>'+esc(znTxt(znHit([PM.pos])))+'</b></div>':''}
  ${q.length>=4&&crosses(q)?'<div class="note crit">Le tracé se croise lui-même. Retirez le dernier point ou recommencez le tour.</div>':''}`}
 function pmDraw(){const m=document.getElementById('pm_map'),s=document.getElementById('pm_stat');if(!m)return;const p=getP(PM.code);if(!p)return;
- if(PM.mode==='view'){const x=(p.parcelles||[])[PM.view];m.innerHTML=x?mapSvg([{q:pairs(x.c),fill:'#1d6b49',stroke:'#1d6b49'},...others(p,PM.view)],[],null,0):'';return}
- m.innerHTML=mapSvg(others(p),PM.pts,PM.pos,PM.acc);if(s){s.innerHTML=pmStats();const sv=document.getElementById('pm_save');if(sv)sv.disabled=PM.pts.length<3;const tg=document.getElementById('pm_toggle');if(tg)tg.textContent=PM.on?'⏸ Pause':'▶ Démarrer la marche'}}
+ if(PM.mode==='view'){if(!PM.gest)m.innerHTML=pmMapHtml(p);return}
+ if(PM.gest)return;m.innerHTML=pmMapHtml(p);if(s){s.innerHTML=pmStats();document.querySelectorAll('[data-pm=save]').forEach(sv=>sv.disabled=PM.pts.length<3);document.querySelectorAll('[data-pm=toggle]').forEach(tg=>tg.textContent=PM.on?'⏸ Pause':'▶ Marche')}}
+const fsBtn=(a,t,x)=>`<button data-pm="${a}" aria-label="${x||t}" style="width:46px;height:46px;border-radius:50%;border:0;background:#fff;box-shadow:0 1px 6px #0005;font-size:20px;font-weight:700;color:#1d3a2c">${t}</button>`;
+function pmMapHtml(p){const view=PM.mode==='view',o={full:PM.full,z:PM.vz,c:PM.vc};let h;
+ if(view){const x=(p.parcelles||[])[PM.view];h=x?mapSvg([{q:pairs(x.c),fill:'#1d6b49',stroke:'#1d6b49'},...others(p,PM.view)],[],null,0,o):''}
+ else h=mapSvg(others(p),PM.pts,PM.pos,PM.acc,o);
+ const m=document.getElementById('pm_map');
+ if(!PM.full){m.style.cssText='position:relative';return h+`<div class="row" style="margin-top:6px;flex-wrap:wrap"><button class="b alt sm" data-pm="full">⛶ Plein écran (zoom, déplacer)</button></div>`}
+ m.style.cssText='position:fixed;inset:0;z-index:80;background:#e8eee9';
+ const hit=!view&&PM.pts.length>=3?znHit(PM.pts):[],at=!view&&PM.pos?znHit([PM.pos]):[],ha=areaHa(PM.pts),sa='env(safe-area-inset-top,0px)',sb='env(safe-area-inset-bottom,0px)';
+ return h+`<div style="position:absolute;top:calc(8px + ${sa});left:8px;right:70px;background:#fffe;border-radius:10px;padding:6px 10px;font-size:13px;box-shadow:0 1px 6px #0004">${view?'<b>'+esc(((p.parcelles||[])[PM.view]||{}).nom||'')+'</b>':`<b>${PM.pts.length}</b> point(s) · <b>${fix(ha)}</b> ha · ${PM.acc!=null?'± '+Math.round(PM.acc)+' m':'recherche GPS…'}`}${at.length?'<br><b style="color:#b3261e">Vous êtes dans : '+esc(znTxt(at))+'</b>':''}${hit.length?'<br><b style="color:#b3261e">⚠ Le tracé touche : '+esc(znTxt(hit))+'</b>':''}</div>
+ <div style="position:absolute;top:calc(8px + ${sa});right:8px;display:flex;flex-direction:column;gap:8px">${fsBtn('full','✕','Réduire')}${fsBtn('zin','+','Zoom avant')}${fsBtn('zout','−','Zoom arrière')}${fsBtn('recenter','◎','Recentrer')}</div>
+ ${view?'':`<div style="position:absolute;left:8px;right:8px;bottom:calc(10px + ${sb});display:flex;gap:8px;justify-content:center">
+  <button class="b" data-pm="toggle" style="flex:1.4">${PM.on?'⏸ Pause':'▶ Marche'}</button><button class="b alt" data-pm="add" style="flex:1">📍 Point</button><button class="b alt" data-pm="undo" style="flex:1">↩</button><button class="b" data-pm="save" ${PM.pts.length<3?'disabled':''} style="flex:1.2">✔ Fin</button></div>`}`}
+const zoomTo=d=>{PM.vz=Math.max(3,Math.min(19,(PM.vz!=null?PM.vz:MAPV.z)+d));if(PM.vc==null)PM.vc=MAPV.c;pmDraw()};
+(function(){const ptr=new Map();let st=null;
+ const svgOf=e=>PM.full&&e.target.closest&&e.target.closest('#pm_map svg');
+ document.addEventListener('pointerdown',e=>{const s=svgOf(e);if(!s)return;ptr.set(e.pointerId,[e.clientX,e.clientY]);try{s.setPointerCapture(e.pointerId)}catch(x){}
+  const a=[...ptr.values()];st={z:MAPV.z,c:MAPV.c,W:MAPV.W,H:MAPV.H,r:s.getBoundingClientRect(),p0:a.map(x=>x.slice()),d0:a.length>1?Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1]):0,dx:0,dy:0,sc:1,s}});
+ document.addEventListener('pointermove',e=>{if(!st||!ptr.has(e.pointerId))return;ptr.set(e.pointerId,[e.clientX,e.clientY]);const a=[...ptr.values()];PM.gest=1;
+  if(a.length>=2&&st.d0){st.sc=Math.hypot(a[0][0]-a[1][0],a[0][1]-a[1][1])/st.d0;st.s.style.transformOrigin='50% 50%';st.s.style.transform=`scale(${st.sc})`}
+  else if(a.length===1){st.dx=a[0][0]-st.p0[0][0];st.dy=a[0][1]-st.p0[0][1];st.s.style.transform=`translate(${st.dx}px,${st.dy}px)`}});
+ const fin=e=>{if(!st||!ptr.has(e.pointerId))return;ptr.delete(e.pointerId);if(ptr.size)return;const q=st;st=null;PM.gest=0;
+  const k=q.W/q.r.width;let z=q.z,c=q.c;
+  if(Math.abs(q.sc-1)>.05){z=Math.max(3,Math.min(19,q.z+Math.round(Math.log2(q.sc))))}
+  else if(Math.hypot(q.dx,q.dy)>3){c=unproj(mx(q.c[1],q.z)-q.dx*k,my(q.c[0],q.z)-q.dy*k,q.z)}
+  PM.vz=z;PM.vc=c;pmDraw()};
+ document.addEventListener('pointerup',fin);document.addEventListener('pointercancel',fin);
+ document.addEventListener('wheel',e=>{if(!svgOf(e))return;e.preventDefault();zoomTo(e.deltaY<0?1:-1)},{passive:false});
+ window.addEventListener('resize',()=>{if(PM.full)pmDraw()})})();
 function pmRender(){const p=getP(PM.code),e=ov();if(!p){pmClose();return}e.hidden=false;document.body.style.overflow='hidden';
  if(PM.mode==='view'){const x=(p.parcelles||[])[PM.view];e.innerHTML=`<div class="panel"><div class="row" style="justify-content:space-between"><h2>${esc(x?x.nom:'')}</h2><button class="b alt sm" data-pm="close">Fermer</button></div><p class="muted small">${esc(p.nom)} ${esc(p.prenoms)} · ${x?fix(x.ha)+' ha · '+(x.src==='import'?'importé':'cartographié sur le terrain')+' · '+esc(x.date||'')+' · '+esc(x.par||''):''}</p><div id="pm_map"></div></div>`;return pmDraw()}
  e.innerHTML=`<div class="panel"><div class="row" style="justify-content:space-between"><h2>Cartographier une parcelle</h2><button class="b alt sm" data-pm="cancel">Annuler</button></div>
@@ -862,7 +897,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-pm]');if(!
  else if(a==='add'){if(!PM.pos)return toast('Pas encore de position GPS.');PM.pts.push(PM.pos);saveDraft();pmDraw()}
  else if(a==='undo'){PM.pts.pop();PM.warn=0;saveDraft();pmDraw()}
  else if(a==='save')pmSave();
- else if(a==='dl')pmDl();else if(a==='prepv')prepCarte('vil');else if(a==='prepr')prepCarte('reg');
+ else if(a==='dl')pmDl();else if(a==='full'){PM.full=!PM.full;if(!PM.full){PM.vz=null;PM.vc=null;const m=document.getElementById('pm_map');if(m)m.style.cssText=''}document.body.style.overflow='hidden';pmDraw()}else if(a==='zin')zoomTo(1);else if(a==='zout')zoomTo(-1);else if(a==='recenter'){PM.vz=null;PM.vc=null;pmDraw()}else if(a==='prepv')prepCarte('vil');else if(a==='prepr')prepCarte('reg');
  else if(a==='import'){const f=document.getElementById('pm_file');if(f)f.click()}
  else if(a==='imgo')imApply();
  else if(a==='expgeo')exportGeo()});
