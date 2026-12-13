@@ -593,14 +593,8 @@ function engNiveau(e,sup){
 const engBase=vFiche;
 vFiche=function(){
  const html=engBase.apply(this,arguments),p=getP(S.sel);if(!p||S.edit)return html;
- const e=p.eng||{},x=engNiveau(p.eng,p.sup);
- const num=(id,t,v)=>`<label class="fld"><span>${t}</span><input id="${id}" type="number" min="0" step="any" inputmode="decimal" value="${esc(v||'')}"></label>`;
- return html+`<div class="panel" style="margin-top:12px"><h3>Engrais (12 derniers mois)</h3><p><b>Niveau : ${x.n}</b></p><p class="small muted">${esc(x.d)}</p>
- <label class="fld"><span>Zone</span><select id="en_zone">${Object.entries(ENG_REF).map(([k,r])=>`<option value="${k}" ${e.zone===k?'selected':''}>${r.nom}</option>`).join('')}</select></label>
- ${num('en_sacs','Engrais cacao 0-23-19 (sacs de 50 kg)',e.sacs)}${num('en_nit','Nitrate de calcium (sacs de 50 kg)',e.nitrate)}${num('en_comp','Compost (kg)',e.compost)}${num('en_liq','Engrais liquide (litres)',e.liquide)}
- <label class="fld"><span>Noms des produits</span><input id="en_prod" type="text" value="${esc(e.produit||'')}"></label>
- <label class="fld"><span>Dernière application</span><input id="en_date" type="date" value="${esc(e.date||'')}"></label>
- <div class="row" style="margin-top:8px"><button class="b" id="en_save">Enregistrer les engrais</button></div></div>`;
+ const x=engNiveau(p.eng,p.sup);
+ return html+`<div class="panel" style="margin-top:12px"><h3>Engrais (12 derniers mois)</h3><p><b>Niveau : ${x.n}</b></p><p class="small muted">${esc(x.d)}</p><p class="small muted">Renseigné pendant l’enquête, après les pesticides.</p></div>`;
 };
 document.addEventListener('click',ev=>{
  if(ev.target.id!=='en_save')return;const p=getP(S.sel);if(!p)return;
@@ -697,33 +691,49 @@ const my=(lat,z)=>{const s=Math.sin(lat*K);return(.5-Math.log((1+s)/(1-s))/(4*Ma
 const fix=n=>(+n).toFixed(2).replace('.',',');
 window.PolyGeo={pairs,flat,areaHa,perim,crosses,dist};
 
+/* ---- Zones protégées et forêts classées (fichier zones.json, source WDPA / Protected Planet) ---- */
+let ZN=null,ZNP=null;
+function znLoad(){if(ZNP)return ZNP;ZNP=fetch('zones.json').then(r=>r.json()).then(j=>{ZN=j.map(z=>({n:z.n,t:z.t,r:z.r.map(f=>{const q=pairs(f);let a=1e9,b=-1e9,c=1e9,d=-1e9;q.forEach(x=>{if(x[0]<a)a=x[0];if(x[0]>b)b=x[0];if(x[1]<c)c=x[1];if(x[1]>d)d=x[1]});return{q,bb:[a,b,c,d]}})}));try{pmDraw()}catch(e){}}).catch(()=>{ZNP=null});return ZNP}
+const inRing=(pt,q)=>{let c=false;for(let i=0,j=q.length-1;i<q.length;j=i++){if((q[i][0]>pt[0])!==(q[j][0]>pt[0])&&pt[1]<(q[j][1]-q[i][1])*(pt[0]-q[i][0])/(q[j][0]-q[i][0])+q[i][1])c=!c}return c};
+const segX=(a,b,c,d)=>{const o=(p,q,r)=>(q[1]-p[1])*(r[0]-q[0])-(q[0]-p[0])*(r[1]-q[1]);const d1=o(a,b,c),d2=o(a,b,d),d3=o(c,d,a),d4=o(c,d,b);return(d1>0)!==(d2>0)&&(d3>0)!==(d4>0)};
+function znHit(q){if(!ZN||!q||!q.length)return[];const la=q.map(x=>x[0]),lo=q.map(x=>x[1]),a=Math.min(...la),b=Math.max(...la),c=Math.min(...lo),d=Math.max(...lo),out=[];
+ ZN.forEach(z=>{if(out.includes(z.n))return;for(const r of z.r){if(r.bb[1]<a||r.bb[0]>b||r.bb[3]<c||r.bb[2]>d)continue;
+  let hit=q.some(x=>inRing(x,r.q))||r.q.some(x=>x[0]>=a&&x[0]<=b&&x[1]>=c&&x[1]<=d&&q.length>=3&&inRing(x,q));
+  if(!hit&&q.length>=3){for(let i=0;i<q.length&&!hit;i++){const s1=q[i],s2=q[(i+1)%q.length];for(let j=0;j<r.q.length;j++){if(segX(s1,s2,r.q[j],r.q[(j+1)%r.q.length])){hit=true;break}}}}
+  if(hit){out.push(z.n);break}}});return out}
+const znTxt=l=>l.length?l.join(' ; '):'';
+
 /* ---- Carte SVG (fond OpenStreetMap seulement si connecté) ---- */
 function mapSvg(polys,cur,pos,acc){
  const all=[...polys.flatMap(x=>x.q),...cur,...(pos?[pos]:[])];
  if(!all.length)return '<div class="muted" style="padding:60px 12px;text-align:center;background:#e8eee9;border-radius:8px">En attente du signal GPS…</div>';
  let la0=Math.min(...all.map(p=>p[0])),la1=Math.max(...all.map(p=>p[0])),lo0=Math.min(...all.map(p=>p[1])),lo1=Math.max(...all.map(p=>p[1]));
  const sp=.0005,cx=(lo0+lo1)/2,cy=(la0+la1)/2;if(lo1-lo0<sp){lo0=cx-sp/2;lo1=cx+sp/2}if(la1-la0<sp){la0=cy-sp/2;la1=cy+sp/2}
- const W=340,H=300;let z=19;while(z>2){if(mx(lo1,z)-mx(lo0,z)<=W*.8&&my(la0,z)-my(la1,z)<=H*.8)break;z--}
+ const W=340,H=300;let z=18;while(z>2){if(mx(lo1,z)-mx(lo0,z)<=W*.8&&my(la0,z)-my(la1,z)<=H*.8)break;z--}
  const P=p=>[mx(p[1],z),my(p[0],z)],ccx=(mx(lo0,z)+mx(lo1,z))/2,ccy=(my(la0,z)+my(la1,z))/2,x0=ccx-W/2,y0=ccy-H/2,n=2**z;
- let t='';if(S.online)for(let tx=Math.floor(x0/256);tx<=Math.floor((x0+W)/256);tx++)for(let ty=Math.floor(y0/256);ty<=Math.floor((y0+H)/256);ty++){if(ty<0||ty>=n)continue;const wx=((tx%n)+n)%n;t+=`<image href="https://tile.openstreetmap.org/${z}/${wx}/${ty}.png" x="${tx*256}" y="${ty*256}" width="256" height="256"/>`}
+ let t='';if(!S.online)[z-4,z-2].forEach(z2=>{if(z2<3)return;const f=2**(z-z2),n2=2**z2,sz=256*f;for(let tx=Math.floor(x0/sz);tx<=Math.floor((x0+W)/sz);tx++)for(let ty=Math.floor(y0/sz);ty<=Math.floor((y0+H)/sz);ty++){if(ty<0||ty>=n2)continue;t+=`<image href="https://tile.openstreetmap.org/${z2}/${((tx%n2)+n2)%n2}/${ty}.png" x="${tx*sz}" y="${ty*sz}" width="${sz}" height="${sz}"/>`}});
+ for(let tx=Math.floor(x0/256);tx<=Math.floor((x0+W)/256);tx++)for(let ty=Math.floor(y0/256);ty<=Math.floor((y0+H)/256);ty++){if(ty<0||ty>=n)continue;const wx=((tx%n)+n)%n;t+=`<image href="https://tile.openstreetmap.org/${z}/${wx}/${ty}.png" x="${tx*256}" y="${ty*256}" width="256" height="256"/>`}
  const pt=q=>q.map(p=>P(p).map(v=>v.toFixed(1)).join(',')).join(' ');
+ if(ZN)ZN.forEach(zn=>zn.r.forEach(r=>{const a=P([r.bb[1],r.bb[2]]),b=P([r.bb[0],r.bb[3]]);if(b[0]<x0||a[0]>x0+W||b[1]<y0||a[1]>y0+H)return;const pn=/parc/i.test(zn.t);
+  t+=`<polygon points="${pt(r.q)}" fill="${pn?'#7a1f1f':'#b3261e'}" fill-opacity=".16" stroke="${pn?'#7a1f1f':'#b3261e'}" stroke-width="1.5" stroke-dasharray="6 4" vector-effect="non-scaling-stroke"/>`;
+  const cx=(a[0]+b[0])/2,cy=(a[1]+b[1])/2;if(cx>x0&&cx<x0+W&&cy>y0&&cy<y0+H)t+=`<text x="${cx.toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#7a1f1f" stroke="#fff" stroke-width="3" paint-order="stroke">${esc(zn.n)}</text>`}));
  let s=`<svg viewBox="${x0.toFixed(1)} ${y0.toFixed(1)} ${W} ${H}" style="width:100%;height:300px;background:#e8eee9;border-radius:8px;display:block" role="img" aria-label="Carte de la parcelle">${t}`;
  polys.forEach(x=>{if(x.q.length>=3)s+=`<polygon points="${pt(x.q)}" fill="${x.fill}" fill-opacity=".25" stroke="${x.stroke}" stroke-width="2" vector-effect="non-scaling-stroke"/>`});
  if(cur.length>=3)s+=`<polygon points="${pt(cur)}" fill="#1d6b49" fill-opacity=".2" stroke="#1d6b49" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
  else if(cur.length===2)s+=`<polyline points="${pt(cur)}" fill="none" stroke="#1d6b49" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;
  cur.forEach((p,i)=>{const[a,b]=P(p);s+=`<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${i===cur.length-1?5:3}" fill="${i===0?'#b3261e':'#1d6b49'}" stroke="#fff" stroke-width="1"/>`});
  if(pos){const[a,b]=P(pos),mpp=156543.03392*Math.cos(pos[0]*K)/n,r=acc?Math.max(6,Math.min(acc/mpp,120)):0;if(r)s+=`<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="${r.toFixed(1)}" fill="#2a6fdb" fill-opacity=".12" stroke="#2a6fdb" stroke-width="1" vector-effect="non-scaling-stroke"/>`;s+=`<circle cx="${a.toFixed(1)}" cy="${b.toFixed(1)}" r="6" fill="#2a6fdb" stroke="#fff" stroke-width="2"/>`}
- return s+'</svg>'+(S.online?'<div class="small muted" style="margin-top:2px">Fond de carte © contributeurs OpenStreetMap</div>':'<div class="small muted" style="margin-top:2px">Hors ligne : le tracé s’affiche sans fond de carte.</div>')}
+ return s+'</svg>'+'<div class="small muted" style="margin-top:2px"><span style="color:#b3261e">▭ pointillés rouges</span> : forêt classée ou zone protégée (source WDPA) · Fond de carte © contributeurs OpenStreetMap'+(S.online?'':' · hors ligne : seules les zones déjà téléchargées s’affichent, le tracé reste visible')+'</div>'}
 
 /* ---- Ajout d'une parcelle à un producteur (point d'entrée unique) ---- */
 function addParcel(p,o){
  p.parcelles=p.parcelles||[];const i=p.parcelles.findIndex(x=>norm(x.nom)===norm(o.nom)),old=i>=0?p.parcelles[i]:null;
- const rec={id:old?old.id:uid(),nom:o.nom,c:o.c,ha:o.ha,src:o.src,date:stamp(),par:S.user.nom};
+ const zh=znHit(pairs(o.c)),rec={id:old?old.id:uid(),nom:o.nom,c:o.c,ha:o.ha,src:o.src,date:stamp(),par:S.user.nom,zp:znTxt(zh)};
  if(old)p.parcelles[i]=rec;else p.parcelles.push(rec);
  p.poly=p.parcelles.length;if((p.parc||0)<p.poly)p.parc=p.poly;
  if(!p.gps){const q=pairs(o.c);p.gps=(q.reduce((s,x)=>s+x[0],0)/q.length).toFixed(5)+', '+(q.reduce((s,x)=>s+x[1],0)/q.length).toFixed(5)}
- H.unshift({code:p.code,champ:'Polygone « '+o.nom+' »',ancien:old?old.ha+' ha':'–',nouveau:o.ha+' ha',date:stamp(),user:S.user.nom,motif:o.src==='terrain'?'Parcelle cartographiée sur le terrain':'Polygone importé depuis un fichier'});
- touch(p);p.last=stamp().slice(0,10);return old?'remplacée':'ajoutée'}
+ H.unshift({code:p.code,champ:'Polygone « '+o.nom+' »',ancien:old?old.ha+' ha':'–',nouveau:o.ha+' ha',date:stamp(),user:S.user.nom,motif:(o.src==='terrain'?'Parcelle cartographiée sur le terrain':'Polygone importé depuis un fichier')+(zh.length?' · ATTENTION : touche '+znTxt(zh):'')});
+ touch(p);p.last=stamp().slice(0,10);return (old?'remplacée':'ajoutée')+(zh.length?' — ATTENTION : touche '+znTxt(zh):'')}
 
 /* ---- Écran de cartographie ---- */
 const PM={code:'',pts:[],on:false,wid:null,pos:null,acc:null,err:'',minAcc:15,mode:'walk',view:null,warn:0,wl:null};
@@ -732,7 +742,7 @@ const draftKey='pm-brouillon';
 const saveDraft=()=>{try{localStorage.setItem(draftKey,JSON.stringify({code:PM.code,pts:PM.pts,nom:(document.getElementById('pm_nom')||{}).value||''}))}catch(e){}};
 const clearDraft=()=>{try{localStorage.removeItem(draftKey)}catch(e){}};
 function others(p,skip){return(p.parcelles||[]).filter((x,i)=>i!==skip).map(x=>({q:pairs(x.c),fill:'#6a4631',stroke:'#6a4631'}))}
-function pmOpen(code,view){
+function pmOpen(code,view){znLoad();
  const p=getP(code);if(!p)return;
  Object.assign(PM,{code,pts:[],on:false,pos:null,acc:null,err:'',mode:view==null?'walk':'view',view:view==null?null:view,warn:0});
  if(view==null){try{const d=JSON.parse(localStorage.getItem(draftKey)||'null');if(d&&d.code===code&&d.pts&&d.pts.length){PM.pts=d.pts;PM.draftNom=d.nom||''}else PM.draftNom=''}catch(e){PM.draftNom=''}
@@ -750,6 +760,8 @@ function pmStats(){const q=PM.pts,ha=areaHa(q),acc=PM.acc;
  <p style="margin:8px 0 0"><b>${q.length}</b> point(s) · périmètre <b>${Math.round(perim(q,true))} m</b> · superficie <b>${fix(ha)} ha</b>${dec}</p>
  ${PM.err?`<div class="note crit">${esc(PM.err)}</div>`:''}
  ${acc!=null&&acc>PM.minAcc?`<div class="note">Les points ne sont pas enregistrés tant que la précision dépasse ${PM.minAcc} m. Attendez quelques secondes à découvert.</div>`:''}
+ ${q.length>=3&&znHit(q).length?'<div class="note crit"><b>⚠ Zone protégée :</b> le tracé touche '+esc(znTxt(znHit(q)))+'. Prévenez le responsable certification.</div>':''}
+ ${PM.pos&&znHit([PM.pos]).length?'<div class="note crit">Vous êtes dans : <b>'+esc(znTxt(znHit([PM.pos])))+'</b></div>':''}
  ${q.length>=4&&crosses(q)?'<div class="note crit">Le tracé se croise lui-même. Retirez le dernier point ou recommencez le tour.</div>':''}`}
 function pmDraw(){const m=document.getElementById('pm_map'),s=document.getElementById('pm_stat');if(!m)return;const p=getP(PM.code);if(!p)return;
  if(PM.mode==='view'){const x=(p.parcelles||[])[PM.view];m.innerHTML=x?mapSvg([{q:pairs(x.c),fill:'#1d6b49',stroke:'#1d6b49'},...others(p,PM.view)],[],null,0):'';return}
@@ -762,6 +774,7 @@ function pmRender(){const p=getP(PM.code),e=ov();if(!p){pmClose();return}e.hidde
  <label class="fld" style="margin-top:8px"><span>Précision GPS minimale pour enregistrer un point</span><select id="pm_acc">${[10,15,25,50].map(v=>`<option value="${v}" ${v===PM.minAcc?'selected':''}>± ${v} m${v===15?' (recommandé)':''}</option>`).join('')}</select></label>
  <div id="pm_stat" style="margin:10px 0"></div><div id="pm_map"></div>
  <div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="b" id="pm_toggle" data-pm="toggle">▶ Démarrer la marche</button><button class="b alt" data-pm="add">📍 Ajouter un point ici</button><button class="b alt" data-pm="undo">↩ Retirer le dernier point</button></div>
+ <div class="row" style="margin-top:10px"><button class="b alt" data-pm="dl">🗺 Télécharger la carte de cette zone (pour travailler sans réseau)</button></div><div id="pm_dl" class="small muted" style="margin-top:4px"></div>
  <div class="row" style="margin-top:10px"><button class="b" id="pm_save" data-pm="save" disabled>✔ Fermer le tour et enregistrer</button></div>
  <p class="small muted">Un point est ajouté automatiquement tous les 5 à 10 m. Les points sont gardés sur le téléphone si l’application se ferme. L’enregistrement part au serveur à la prochaine synchronisation.</p></div>`;pmDraw()}
 function pmSave(){const p=getP(PM.code);if(!p)return;
@@ -769,6 +782,30 @@ function pmSave(){const p=getP(PM.code);if(!p)return;
  if(crosses(PM.pts)&&!PM.warn){PM.warn=1;pmDraw();return toast('Le tracé se croise. Appuyez encore une fois pour enregistrer malgré tout, ou corrigez-le.')}
  const nom=(document.getElementById('pm_nom').value.trim()||'Parcelle '+((p.parcelles||[]).length+1)),ha=+areaHa(PM.pts).toFixed(3);
  const r=addParcel(p,{nom,c:flat(PM.pts),ha,src:'terrain'});clearDraft();pmClose();render();toast('Parcelle « '+nom+' » '+r+' : '+fix(ha)+' ha.')}
+
+/* ---- Carte hors ligne : tuiles gardées sur le téléphone (service worker + cache) ---- */
+const gpsOf=p=>{if(!p)return null;if(p.parcelles&&p.parcelles.length){const q=pairs(p.parcelles[0].c);if(q.length)return q[0]}const m=String(p.gps||'').match(/(-?\d+[.,]?\d*)\s*[,; ]\s*(-?\d+[.,]?\d*)/);return m?[parseFloat(m[1].replace(',','.')),parseFloat(m[2].replace(',','.'))]:null};
+const tuilesAutour=(c,d,z0,z1,set)=>{for(let z=z0;z<=z1;z++){const n=2**z,x0=Math.floor(mx(c[1]-d,z)/256),x1=Math.floor(mx(c[1]+d,z)/256),y0=Math.floor(my(c[0]+d,z)/256),y1=Math.floor(my(c[0]-d,z)/256);for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)if(y>=0&&y<n)set.add(`https://tile.openstreetmap.org/${z}/${((x%n)+n)%n}/${y}.png`)}};
+async function telecharger(urls,o,fin){
+ if(!('caches' in window)||!navigator.serviceWorker||!navigator.serviceWorker.controller){o.textContent='Fonction indisponible : rechargez la page une fois en ligne, puis réessayez.';return}
+ if(!S.online){o.textContent='Il faut du réseau pour télécharger la carte.';return}
+ const ca=await caches.open('tuiles-v1');let ok=0,k=0;o.textContent='Téléchargement : 0 / '+urls.length;
+ const w=async()=>{while(k<urls.length){const u=urls[k++];try{if(!(await ca.match(u))){const r=await fetch(u,{mode:'no-cors'});await ca.put(u,r)}ok++}catch(e){}if(k%10===0||k===urls.length)o.textContent='Téléchargement : '+Math.min(k,urls.length)+' / '+urls.length}};
+ await Promise.all([w(),w(),w(),w()]);o.textContent=ok===urls.length?'✔ '+fin:'Enregistré en partie ('+ok+' / '+urls.length+'). Réessayez avec du réseau.'}
+async function prepCarte(mode){const o=document.getElementById('pm_prep');if(!o)return;const set=new Set();
+ if(mode==='reg')tuilesAutour([6.0,-5.9],1.1,8,10,set);
+ else{const vil={};P.forEach(p=>{const g=gpsOf(p);if(g&&p.village){(vil[p.village]=vil[p.village]||[]).push(g)}});
+  Object.values(vil).forEach(l=>{const c=[l.reduce((a,x)=>a+x[0],0)/l.length,l.reduce((a,x)=>a+x[1],0)/l.length],d=Math.max(.008,Math.min(.03,Math.max(...l.map(x=>Math.max(Math.abs(x[0]-c[0]),Math.abs(x[1]-c[1]))))+.006));tuilesAutour(c,d,14,16,set)});
+  if(!set.size){o.textContent='Aucun producteur avec position GPS : cartographiez ou importez d’abord des positions.';return}}
+ const urls=[...set];if(urls.length>2500){o.textContent='Trop de tuiles ('+urls.length+'). Utilisez le bouton à l’intérieur d’un village.';return}
+ await telecharger(urls,o,mode==='reg'?'Vue d’ensemble de la région enregistrée.':'Cartes de vos villages enregistrées (vue large). Pour le détail d’une parcelle, utilisez aussi le bouton « Télécharger la carte de cette zone » sur place.')}
+async function pmDl(){const o=document.getElementById('pm_dl');if(!o)return;
+ if(!('caches' in window)||!navigator.serviceWorker||!navigator.serviceWorker.controller){o.textContent='Fonction indisponible : rechargez la page une fois en ligne, puis réessayez.';return}
+ if(!S.online){o.textContent='Il faut du réseau pour télécharger la carte.';return}
+ const c=PM.pos||(PM.pts.length?PM.pts[PM.pts.length-1]:null)||gpsOf(getP(PM.code));
+ if(!c||!c[0]){o.textContent='Attendez le signal GPS : la carte est téléchargée autour de votre position.';return}
+ const set=new Set();tuilesAutour(c,.008,15,18,set);await telecharger([...set],o,'Carte de la zone (environ 1 km autour de vous) enregistrée. Elle s’affichera sans réseau.');pmDraw()}
+if('serviceWorker' in navigator&&/^https:/.test(location.protocol))navigator.serviceWorker.register('sw.js').catch(()=>{});
 
 /* ---- Import GeoJSON / KML / CSV ---- */
 const ring=r=>{const q=r.map(a=>[+a[1],+a[0]]).filter(a=>isFinite(a[0])&&isFinite(a[1]));if(q.length>1&&q[0][0]===q[q.length-1][0]&&q[0][1]===q[q.length-1][1])q.pop();return q};
@@ -810,8 +847,11 @@ vFiche=function(){const h=ficheBase.apply(this,arguments),p=getP(S.sel);if(!p||S
  const L=p.parcelles||[],tot=L.reduce((a,x)=>a+x.ha,0),adm=S.user.r==='admin'||S.user.r==='cert';
  return h+`<div class="panel" style="margin-top:12px"><h3>Parcelles cartographiées</h3>
  <p class="small muted">${L.length}/${p.parc} polygone(s) · ${fix(tot)} ha cartographié(s)${p.sup?' pour '+p.sup+' ha déclarés':''}${p.sup&&L.length&&Math.abs(tot-p.sup)/p.sup>.3&&L.length>=p.parc?' <span class="pill p-warn">écart de plus de 30 %</span>':''}</p>
- ${L.map((x,i)=>`<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding:6px 0"><span><b>${esc(x.nom)}</b> · ${fix(x.ha)} ha<br><span class="small muted">${x.src==='import'?'Importé':'Terrain'} · ${esc(x.date||'')}</span></span><span class="row"><button class="b alt sm" data-pm="view" data-i="${i}">Voir</button>${adm?`<button class="b alt sm" data-pm="del" data-i="${i}">${delArm===i?'Confirmer ?':'Supprimer'}</button>`:''}</span></div>`).join('')}
+ ${L.map((x,i)=>`<div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding:6px 0"><span><b>${esc(x.nom)}</b> · ${fix(x.ha)} ha<br><span class="small muted">${x.src==='import'?'Importé':'Terrain'} · ${esc(x.date||'')}</span>${x.zp?`<br><span class="pill p-crit">⚠ Touche : ${esc(x.zp)}</span>`:''}</span><span class="row"><button class="b alt sm" data-pm="view" data-i="${i}">Voir</button>${adm?`<button class="b alt sm" data-pm="del" data-i="${i}">${delArm===i?'Confirmer ?':'Supprimer'}</button>`:''}</span></div>`).join('')}
  <div class="row" style="margin-top:10px"><button class="b" data-pm="new">📍 Cartographier une parcelle</button></div></div>`};
+const syncB0=vSync;
+vSync=function(){return syncB0.apply(this,arguments)+`<div class="panel" style="margin-top:12px"><h3>Cartes hors ligne</h3><p class="small muted">À faire avec du réseau, avant d’aller au champ. Les forêts classées et zones protégées (pointillés rouges) sont toujours disponibles sans réseau.</p>
+ <div class="row" style="flex-wrap:wrap"><button class="b alt" data-pm="prepr" ${S.online?'':'disabled'}>Vue d’ensemble Loh-Djiboua</button><button class="b alt" data-pm="prepv" ${S.online?'':'disabled'}>Préparer mes villages</button></div><div id="pm_prep" class="small muted" style="margin-top:6px"></div></div>`};
 const prodBase2=vProd;
 vProd=function(){let h=prodBase2.apply(this,arguments);if(S.user&&(S.user.r==='admin'||S.user.r==='cert'))h=h.replace('id="x_photos">Photos CNI (ZIP)</button>','id="x_photos">Photos CNI (ZIP)</button><button class="b alt sm" data-pm="import">Importer des polygones</button><button class="b alt sm" data-pm="expgeo">Exporter les polygones</button><input id="pm_file" type="file" accept=".geojson,.json,.kml,.csv,.txt" hidden>');return h};
 document.addEventListener('click',e=>{const b=e.target.closest('[data-pm]');if(!b)return;const a=b.dataset.pm,i=+b.dataset.i;
@@ -822,12 +862,14 @@ document.addEventListener('click',e=>{const b=e.target.closest('[data-pm]');if(!
  else if(a==='add'){if(!PM.pos)return toast('Pas encore de position GPS.');PM.pts.push(PM.pos);saveDraft();pmDraw()}
  else if(a==='undo'){PM.pts.pop();PM.warn=0;saveDraft();pmDraw()}
  else if(a==='save')pmSave();
+ else if(a==='dl')pmDl();else if(a==='prepv')prepCarte('vil');else if(a==='prepr')prepCarte('reg');
  else if(a==='import'){const f=document.getElementById('pm_file');if(f)f.click()}
  else if(a==='imgo')imApply();
  else if(a==='expgeo')exportGeo()});
 document.addEventListener('change',e=>{const t=e.target;
  if(t.id==='pm_acc'){PM.minAcc=+t.value;pmDraw()}
  else if(t.id==='pm_file'&&t.files[0]){const f=t.files[0],r=new FileReader();r.onload=()=>{try{const s=r.result,n=f.name.toLowerCase();imPrepare(n.endsWith('.kml')||/^\s*</.test(s)?parseKml(s):/^\s*[\{\[]/.test(s)?parseGeo(s):parseCsv(s));if(!IM.items.length)return toast('Aucun polygone trouvé dans ce fichier.');imRender()}catch(x){toast('Fichier illisible : '+x.message)}t.value=''};r.readAsText(f)}});
+znLoad();
 })();
 
 /* ================= Inspections internes : questionnaire généré depuis la fiche PDF ================= */
@@ -1074,6 +1116,7 @@ vDash0=function(){
   <div class="db-card"><h3>Avancement par localité</h3><p class="sub">Enquêtés (vert) sur le total de producteurs</p>${bars(byV.map(x=>({l:x.l,seg:[{v:100*x.e/mxV,c:'var(--accent)'},{v:100*(x.t-x.e)/mxV,c:'var(--line)'}],txt:x.e+'/'+x.t+' · '+pct(x.e,x.t)+' %'})))||'<p class="muted">Aucune localité.</p>'}</div>
   <div class="db-card"><h3>Protection de l’enfance</h3><p class="sub">Dossiers de suivi dans votre périmètre : ${dos.length}</p><b class="small">Niveau de risque</b>${bars([['Élevé','var(--crit)'],['Moyen','var(--warn)'],['Faible','var(--muted)']].map(([l,c])=>({l,seg:[{v:100*lvl(l)/mxD,c}],txt:String(lvl(l))})))}<b class="small">Avancement</b>${bars(STATUTS.map(l=>({l,seg:[{v:100*st(l)/mxD,c:l.startsWith('Résolu')?'var(--ok)':'var(--accent)'}],txt:String(st(l))})))}</div>
   <div class="db-card"><h3>Pesticides et ombrage</h3><p class="sub">Situations à risque et densité d’arbres</p><p style="margin:0 0 6px"><b>${risk}</b> producteur(s) en situation à risque sur ${pest} utilisant des pesticides</p><b class="small">Densité d’arbres d’ombrage (arbres par ha)</b>${gauge(s.dens,25,40,60)}<p class="small muted" style="margin:0">Plage recommandée CCC : 25 à 40 arbres par hectare.</p></div>
+  <div class="db-card"><h3>Zones protégées</h3><p class="sub">Parcelles cartographiées qui touchent une forêt classée ou une zone protégée</p>${(()=>{const l=P.filter(x=>(x.parcelles||[]).some(y=>y.zp));return l.length?`<p style="margin:0 0 6px"><b>${l.length}</b> producteur(s) concerné(s)</p><div class="small">${l.slice(0,8).map(x=>esc(x.code+' · '+x.nom+' : '+x.parcelles.filter(y=>y.zp).map(y=>y.zp).join(' ; '))).join('<br>')}${l.length>8?'<br>… et '+(l.length-8)+' autre(s)':''}</div>`:'<p class="muted" style="margin:0">Aucune parcelle cartographiée ne touche une zone protégée.</p>'})()}</div>
   <div class="db-card"><h3>Engrais</h3><p class="sub">Niveau calculé par rapport à la dose de référence</p>${bars(engRows)}</div>
   <div class="db-card"><h3>Activité récente</h3><p class="sub">Producteurs par date de dernière activité, 14 derniers jours</p>${columns(days)}</div>
   ${adm?`<div class="db-card"><h3>Détail par section</h3><div style="overflow:auto"><table><thead><tr><th>Section</th><th class="n">Planteurs</th><th class="n">Superficie (ha)</th><th class="n">Enquêtés</th><th class="n">À vérifier</th></tr></thead><tbody>${secs.filter(x=>S.sec==='all'||S.sec===x).map(x=>{const q=stats(P.filter(p=>p.section===x).map(ov));return `<tr><td>${esc(x)}</td><td class="n">${q.n}</td><td class="n">${fmt(q.sup)}</td><td class="n">${q.e} (${pct(q.e,q.n)} %)</td><td class="n">${q.apv}</td></tr>`}).join('')}</tbody></table></div></div>`:''}
