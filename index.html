@@ -489,7 +489,7 @@ const tmVils=()=>[...new Set(P.map(p=>p.village).filter(Boolean))].sort();
 const tmAdd=(l,autre)=>{const a=autre.trim();if(!a)return l;const k=tmVils().find(v=>norm(v)===norm(a))||a;return l.includes(k)?l:[...l,k]};
 async function tmLoad(){const t=TM;t.busy=1;t.err='';
  try{const{db}=await loadFB(),sn=await db.collection('users').get(),L=[];
-  sn.forEach(x=>{const d=x.data();if(['admin','cert'].includes(d.role))return;
+  sn.forEach(x=>{const d=x.data();if(['admin','cert','acheteur'].includes(d.role))return;
    const v=(d.villages||[]).map(n=>tmVils().find(k=>norm(k)===norm(n))||n);
    L.push({id:x.id,nom:d.nom||'',villages:[...new Set(v)],sections:d.sections||[],autre:''})});
   t.list=L.sort((a,b)=>a.nom.localeCompare(b.nom))}
@@ -1466,5 +1466,127 @@ function addSwitch(arch){const who=document.querySelector('.who');if(!who)return
 document.addEventListener('change',e=>{if(e.target.id==='campglobal'){S.camp=e.target.value===CAMP.cur?null:e.target.value;S.sel=null;render();scrollTo(0,0)}},true);
 document.addEventListener('click',e=>{if(e.target.closest('[data-ret]')){S.camp=null;render()}});
 })();
+</script>
+<script>
+/* ======== Acheteurs : achats, stock, chargements, traçabilité ======== */
+ROLES.acheteur='Acheteur';
+if(!FB&&!USERS.some(u=>u.r==='acheteur'))USERS.push({id:'ach',nom:'Acheteur (démo)',role:'Acheteur',r:'acheteur',villages:[],sections:[]});
+const AC={A:[],C:[],ANN:[],sent:{},owner:'',q:'',f:null,ch:{},sel:{},users:null};
+const acBuyer=()=>!!S.user&&S.user.r==='acheteur', acAdmin=()=>!!S.user&&S.user.r==='admin';
+const acMine=x=>acAdmin()||x.acheteurId===S.user.id;
+const acF=()=>AC.f||(AC.f={type:'base',code:'',nom:'',tel:'',village:'',sacs:'',kg:'',prix:''});
+const acNum=v=>{const n=parseFloat(String(v).replace(/\s/g,'').replace(',','.'));return n>0?n:0};
+const acFmt=n=>Math.round(n*100)/100+'';
+const acDate=()=>new Date().toLocaleString('fr-FR',{dateStyle:'short',timeStyle:'short'});
+const acAnn=()=>acBuyer()&&FB?AC.ANN:P.map(p=>({code:p.code,nom:p.nom,prenoms:p.prenoms,village:p.village,section:p.section}));
+const acLoaded=()=>new Set(AC.C.filter(c=>!c.annule).flatMap(c=>c.lots));
+const acStock=()=>{const l=acLoaded();return AC.A.filter(a=>acMine(a)&&!a.annule&&!l.has(a.id))};
+const acSum=(l,k)=>l.reduce((s,x)=>s+(x[k]||0),0);
+const acCat=t=>t==='base'?'Producteur de la base':'Fournisseur hors base';
+function acSave(){return idb().then(db=>db.transaction('s','readwrite').objectStore('s').put({A:AC.A,C:AC.C,ANN:AC.ANN,sent:AC.sent,owner:AC.owner},'achats-v1')).catch(()=>toast('Attention : enregistrement local impossible.'))}
+const acReady=idb().then(db=>new Promise(ok=>{const q=db.transaction('s').objectStore('s').get('achats-v1');q.onsuccess=()=>{Object.assign(AC,q.result||{});ok()};q.onerror=()=>ok()})).catch(()=>{});
+const acDirty=()=>[...AC.A,...AC.C].filter(x=>x.dirty).length;
+const acPend=pending;pending=function(){return acPend()+acDirty()};
+
+/* --- synchronisation --- */
+async function acSync(){
+  if(!FB||!S.user||!S.online||AC.busy||!(acBuyer()||acAdmin()))return;AC.busy=1;
+  try{await acReady;const{auth,db}=await loadFB(),uid_=S.user.id;
+    const cu=await new Promise(r=>{const f=auth.onAuthStateChanged(x=>{f();r(x)})});
+    if(!cu){toast('Session expirée : reconnectez-vous.');S.user=null;render();return}
+    if(acBuyer()){const me=await db.collection('users').doc(cu.uid).get({source:'server'});
+      if(!me.exists||me.data().role!=='acheteur'){toast('Accès retiré : contactez l’administrateur.');S.user=null;render();return}}
+    for(const[k,col]of[['A','achats'],['C','chargements']]){
+      for(const x of AC[k].filter(x=>x.dirty)){const o={...x};delete o.dirty;await db.collection(col).doc(x.id).set(o);x.dirty=0}
+      const sn=await(acAdmin()?db.collection(col):db.collection(col).where('acheteurId','==',uid_)).get({source:'server'});
+      const srv=[];sn.forEach(d=>srv.push({...d.data(),dirty:0}));
+      AC[k]=[...AC[k].filter(x=>x.dirty),...srv.filter(x=>!AC[k].some(y=>y.dirty&&y.id===x.id))]}
+    if(acBuyer()){const sn=await db.collection('annuaire').get({source:'server'});AC.ANN=sn.docs.map(d=>d.data())}
+    else if(P.length){ /* liste réduite pour les acheteurs : ni CNI, ni téléphone, ni données familiales */
+      const codes=new Set(P.map(p=>p.code));
+      for(const p of acAnn()){const h=JSON.stringify(p);if(AC.sent[p.code]!==h){await db.collection('annuaire').doc(p.code).set(JSON.parse(h));AC.sent[p.code]=h}}
+      for(const c of Object.keys(AC.sent))if(!codes.has(c)){await db.collection('annuaire').doc(c).delete();delete AC.sent[c]}}
+    await acSave();if(['achats','stock','charg'].includes(S.tab)&&!(document.activeElement&&document.activeElement.matches('#main input')))render()
+  }catch(e){toast('Achats non synchronisés : '+(e.code||e.message))}finally{AC.busy=0}}
+const acSyncBase=doSync;doSync=async function(){await acReady;if(acBuyer())return acSync();await acSyncBase.apply(this,arguments);return acSync()};
+
+/* --- écrans --- */
+function acResults(){const q=norm(AC.q.trim());if(q.length<2)return '<p class="small muted">Tapez au moins 2 lettres du nom, du village ou le code.</p>';
+  const l=acAnn().filter(p=>norm(p.code+' '+p.nom+' '+p.prenoms+' '+p.village+' '+p.section).includes(q)).slice(0,20);
+  return l.map(p=>`<button class="item" data-ac="pick" data-v="${esc(p.code)}"><span><span class="nm">${esc(p.nom)} ${esc(p.prenoms)}</span> <span class="code">${esc(p.code)}</span></span><span class="sub">${esc(p.village||p.section)}</span></button>`).join('')||'<p class="muted">Aucun producteur trouvé. Choisissez « Fournisseur hors base » s’il n’est pas enregistré.</p>'}
+const acIn=(k,l,v,mode)=>`<label class="fld"><span>${l}</span><input data-acf="${k}" value="${esc(v)}" ${mode?'inputmode="'+mode+'"':''} autocomplete="off"></label>`;
+function vAchats(){const f=acF(),list=AC.A.filter(acMine).sort((a,b)=>b.ts-a.ts),loaded=acLoaded();
+  const who=f.type==='externe'?`<div class="grid2">${acIn('nom','Nom du fournisseur',f.nom)}${acIn('tel','Téléphone',f.tel,'tel')}${acIn('village','Village / provenance',f.village)}</div>`
+   :f.code?`<div class="note info"><b>${esc(f.nom)}</b> · ${esc(f.code)} · ${esc(f.village)} <button class="b alt sm" data-ac="unpick">Changer</button></div>`
+   :`<label class="fld"><span>Chercher le producteur qui vend</span><input id="ac_q" type="search" value="${esc(AC.q)}" autocomplete="off"></label><div class="list" id="ac_res">${acResults()}</div>`;
+  return `<div class="panel"><h2>Nouvel achat</h2><div class="row" style="flex-wrap:wrap;margin-bottom:10px">${['base','externe'].map(t=>`<button class="b sm ${f.type===t?'':'alt'}" data-ac="type" data-v="${t}">${acCat(t)}</button>`).join('')}</div>${who}
+  <div class="grid2">${acIn('sacs','Nombre de sacs',f.sacs,'numeric')}${acIn('kg','Poids net (kg)',f.kg,'decimal')}${acIn('prix','Prix au kg (FCFA)',f.prix,'decimal')}</div>
+  <p>Montant : <b id="ac_tot">${acFmt(acNum(f.kg)*acNum(f.prix))}</b> FCFA</p><button class="b" data-ac="buy">Enregistrer l’achat</button></div>
+  <div class="panel" style="margin-top:12px"><h3>Achats (${list.length})</h3><div class="tw"><table><thead><tr><th>Date</th><th>Fournisseur</th><th>Origine</th><th class="n">Sacs</th><th class="n">Kg</th><th class="n">FCFA</th><th>Acheteur</th><th>Statut</th></tr></thead><tbody>${list.map(a=>`<tr><td>${esc(a.date)}</td><td>${esc(a.nom)}${a.code?' ('+esc(a.code)+')':''}</td><td>${acCat(a.type)}</td><td class="n">${a.sacs}</td><td class="n">${a.kg}</td><td class="n">${a.total}</td><td>${esc(a.acheteur)}</td><td>${a.annule?'Annulé':loaded.has(a.id)?'Chargé':`En stock <button class="b alt sm" data-ac="cancelA" data-v="${a.id}">${AC.arm===a.id?'Confirmer':'Annuler'}</button>`}</td></tr>`).join('')||'<tr><td colspan="8">Aucun achat.</td></tr>'}</tbody></table></div></div>`}
+function vStock(){const st=acStock(),by={};st.forEach(a=>{(by[a.acheteur+' · '+acCat(a.type)]=by[a.acheteur+' · '+acCat(a.type)]||[]).push(a)});
+  return `<div class="panel"><h2>Stock</h2><div class="tw"><table><thead><tr><th>Magasin (acheteur · origine)</th><th class="n">Achats</th><th class="n">Sacs</th><th class="n">Kg</th></tr></thead><tbody>${Object.entries(by).map(([k,l])=>`<tr><td>${esc(k)}</td><td class="n">${l.length}</td><td class="n">${acSum(l,'sacs')}</td><td class="n">${acFmt(acSum(l,'kg'))}</td></tr>`).join('')||'<tr><td colspan="4">Stock vide.</td></tr>'}<tr><th>Total</th><th class="n">${st.length}</th><th class="n">${acSum(st,'sacs')}</th><th class="n">${acFmt(acSum(st,'kg'))}</th></tr></tbody></table></div></div>`}
+function vCharg(){const st=acStock().sort((a,b)=>a.ts-b.ts),list=AC.C.filter(acMine).sort((a,b)=>b.ts-a.ts),h=AC.ch,sel=st.filter(a=>AC.sel[a.id]);
+  const inp=(k,l)=>`<label class="fld"><span>${l}</span><input data-ach="${k}" value="${esc(h[k]||'')}" autocomplete="off"></label>`;
+  return `<div class="panel"><h2>Nouveau chargement</h2><div class="grid2">${inp('camion','Immatriculation du camion')}${inp('chauffeur','Chauffeur')}${inp('destination','Destination')}${inp('bordereau','N° de bordereau')}</div>
+  <p class="small muted">Cochez les achats à charger. On ne mélange pas producteurs de la base et fournisseurs hors base dans un même chargement.</p>
+  ${st.map(a=>`<label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" style="width:auto" data-acs="${a.id}" ${AC.sel[a.id]?'checked':''}><span>${esc(a.nom)} · ${a.sacs} sac(s) · ${a.kg} kg · ${esc(a.date)}<span class="small muted"> · ${acCat(a.type)}${acAdmin()?' · '+esc(a.acheteur):''}</span></span></label>`).join('')||'<p class="muted">Aucun achat en stock.</p>'}
+  <p>Sélection : <b>${acSum(sel,'sacs')}</b> sac(s), <b>${acFmt(acSum(sel,'kg'))}</b> kg</p><button class="b" data-ac="load">Valider le chargement</button></div>
+  <div class="panel" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h3>Chargements (${list.length})</h3><button class="b alt sm" data-ac="csv">Exporter la traçabilité (CSV)</button></div>
+  ${list.map(c=>`<details style="border-top:1px solid var(--line);padding:6px 0"><summary><b>${esc(c.date)}</b> · ${esc(c.camion)} · ${c.sacs} sac(s) · ${c.kg} kg · ${acCat(c.cat)}${c.annule?' · <b>Annulé</b>':''}</summary><p class="small">Chauffeur : ${esc(c.chauffeur)||'—'} · Destination : ${esc(c.destination)||'—'} · Bordereau : ${esc(c.bordereau)||'—'} · Acheteur : ${esc(c.acheteur)}</p><ul class="small">${c.lots.map(id=>{const a=AC.A.find(x=>x.id===id);return a?`<li>${esc(a.nom)}${a.code?' ('+esc(a.code)+')':''}, ${esc(a.village)} : ${a.kg} kg, acheté le ${esc(a.date)}</li>`:''}).join('')}</ul>${c.annule?'':`<button class="b alt sm" data-ac="cancelC" data-v="${c.id}">${AC.arm===c.id?'Confirmer l’annulation':'Annuler ce chargement'}</button>`}</details>`).join('')||'<p class="muted">Aucun chargement.</p>'}</div>`}
+function vBuyers(){if(!acAdmin()||!FB)return '';
+  return `<div class="panel" style="margin-top:12px"><h3>Comptes acheteurs</h3>${AC.users?AC.users.map(u=>`<div class="row" style="justify-content:space-between;padding:4px 0"><span>${esc(u.nom)}</span><button class="b alt sm" data-ac="delU" data-v="${u.id}">${AC.arm===u.id?'Confirmer le retrait':'Retirer l’accès'}</button></div>`).join('')||'<p class="muted">Aucun acheteur.</p>':'<button class="b alt sm" data-ac="users">Afficher les acheteurs</button>'}
+  <div class="grid2"><label class="fld"><span>Nom de l’acheteur</span><input id="ac_nom" autocomplete="off"></label><label class="fld"><span>Code d’accès (6 caractères minimum)</span><input id="ac_pw" autocomplete="off"></label></div><button class="b" data-ac="newU">Créer le compte acheteur</button></div>`}
+
+const acRender=render;render=function(){const t=S.tab,r=acRender.apply(this,arguments);
+  if(!S.user){return r}
+  if(AC.owner!==S.user.id&&acBuyer()){acReady.then(()=>{if(S.user&&AC.owner!==S.user.id){if(AC.owner&&!acDirty()){AC.A=[];AC.C=[];AC.ANN=[]}AC.owner=S.user.id;AC.f=null;AC.sel={};acSave();render()}})}
+  if(!(acBuyer()||acAdmin()))return r;
+  const mine=[['achats','Achats','⚖️'],['stock','Stock','📦'],['charg','Chargements','🚚']],tabs=$('#tabs');
+  let cur=mine.some(m=>m[0]===t)?t:acBuyer()?'achats':null;
+  if(acBuyer()){tabs.innerHTML='';$('#kpi').innerHTML='';$('#scope').innerHTML='<div class="scope"><b>Acheteur</b><span>Achats, stock et chargements</span><button class="b alt sm" data-ac="sync">Synchroniser'+(acDirty()?' ('+acDirty()+')':'')+'</button></div>'}
+  if(cur){S.tab=cur;tabs.querySelectorAll('[aria-selected]').forEach(b=>b.setAttribute('aria-selected','false'));$('#main').innerHTML={achats:vAchats,stock:vStock,charg:vCharg}[cur]()+(cur==='achats'?vBuyers():'')}
+  tabs.insertAdjacentHTML('beforeend',mine.map(([k,l,i])=>`<button class="tab" role="tab" aria-selected="${cur===k}" data-act="tab" data-v="${k}"><span class="ic">${i}</span><span>${l}</span></button>`).join(''));
+  return r};
+
+/* --- actions --- */
+document.addEventListener('input',e=>{const t=e.target;
+  if(t.id==='ac_q'){AC.q=t.value;$('#ac_res').innerHTML=acResults()}
+  else if(t.dataset.acf){acF()[t.dataset.acf]=t.value;$('#ac_tot').textContent=acFmt(acNum(acF().kg)*acNum(acF().prix))}
+  else if(t.dataset.ach)AC.ch[t.dataset.ach]=t.value});
+document.addEventListener('change',e=>{const t=e.target;if(t.dataset.acs){AC.sel[t.dataset.acs]=t.checked;const y=scrollY;render();scrollTo(0,y)}});
+const acDone=m=>{AC.arm=null;acSave();if(m)toast(m);render();acSync()};
+async function acUsers(){const{db}=await loadFB(),sn=await db.collection('users').where('role','==','acheteur').get();AC.users=sn.docs.map(d=>({id:d.id,nom:d.data().nom||d.id}))}
+async function acNewUser(){const nom=$('#ac_nom').value.trim(),pw=$('#ac_pw').value;if(!nameSlug(nom)||pw.length<6){toast('Remplissez le nom et un code d’au moins 6 caractères.');return}
+  const{db}=await loadFB(),app=firebase.apps.find(a=>a.name==='creation')||firebase.initializeApp(window.FB_CONFIG,'creation'),au=app.auth();
+  await au.setPersistence(firebase.auth.Auth.Persistence.NONE);
+  let c;try{c=await au.createUserWithEmailAndPassword(nameSlug(nom)+ENQ_DOM,pw)}catch(x){if(x.code!=='auth/email-already-in-use')throw x;c=await au.signInWithEmailAndPassword(nameSlug(nom)+ENQ_DOM,pw)}
+  const ref=db.collection('users').doc(c.user.uid);
+  if((await ref.get()).exists){await au.signOut();toast('Un compte existe déjà à ce nom.');return}
+  await ref.set({nom,role:'acheteur'});await au.signOut();await acUsers();toast('Compte acheteur créé. Identifiant : '+nom);render()}
+document.addEventListener('click',async e=>{const b=e.target.closest('[data-ac]');if(!b||!S.user)return;const a=b.dataset.ac,v=b.dataset.v,f=acF();
+  const arm=id=>{if(AC.arm===id)return true;AC.arm=id;render();return false};
+  if(a==='type'){f.type=v;f.code=f.nom=f.village=f.tel='';render()}
+  else if(a==='pick'){const p=acAnn().find(x=>x.code===v);if(p){f.code=p.code;f.nom=p.nom+' '+p.prenoms;f.village=p.village||p.section||'';AC.q='';render()}}
+  else if(a==='unpick'){f.code=f.nom=f.village='';render()}
+  else if(a==='buy'){if(f.type==='base'&&!f.code)return toast('Choisissez le producteur.');if(f.type==='externe'&&!f.nom.trim())return toast('Saisissez le nom du fournisseur.');
+    const kg=acNum(f.kg),prix=acNum(f.prix);if(!kg||!prix)return toast('Saisissez le poids et le prix.');
+    AC.A.push({id:uid(),ts:Date.now(),date:acDate(),type:f.type,code:f.type==='base'?f.code:'',nom:f.nom.trim(),tel:f.tel.trim(),village:f.village.trim(),sacs:Math.round(acNum(f.sacs)),kg,prix,total:Math.round(kg*prix),acheteurId:S.user.id,acheteur:S.user.nom,dirty:1});
+    AC.f=null;acDone('Achat enregistré.')}
+  else if(a==='cancelA'){if(!arm(v))return;const x=AC.A.find(y=>y.id===v);if(x&&!acLoaded().has(v)){x.annule=1;x.dirty=1}acDone('Achat annulé.')}
+  else if(a==='load'){const sel=acStock().filter(x=>AC.sel[x.id]);if(!sel.length)return toast('Cochez au moins un achat.');
+    if(new Set(sel.map(x=>x.type)).size>1)return toast('Séparez producteurs de la base et fournisseurs hors base.');
+    if(new Set(sel.map(x=>x.acheteurId)).size>1)return toast('Un chargement concerne un seul acheteur.');
+    if(!(AC.ch.camion||'').trim())return toast('Saisissez l’immatriculation du camion.');
+    AC.C.push({...AC.ch,id:uid(),ts:Date.now(),date:acDate(),cat:sel[0].type,lots:sel.map(x=>x.id),sacs:acSum(sel,'sacs'),kg:Math.round(acSum(sel,'kg')*100)/100,acheteurId:sel[0].acheteurId,acheteur:sel[0].acheteur,par:S.user.nom,dirty:1});
+    AC.ch={};AC.sel={};acDone('Chargement enregistré.')}
+  else if(a==='cancelC'){if(!arm(v))return;const x=AC.C.find(y=>y.id===v);if(x){x.annule=1;x.dirty=1}acDone('Chargement annulé : les achats reviennent en stock.')}
+  else if(a==='csv'){const rows=[['Date chargement','Camion','Chauffeur','Destination','Bordereau','Origine','Acheteur','Code producteur','Fournisseur','Village','Date achat','Sacs','Kg']];
+    AC.C.filter(c=>acMine(c)&&!c.annule).forEach(c=>c.lots.forEach(id=>{const x=AC.A.find(y=>y.id===id);if(x)rows.push([c.date,c.camion,c.chauffeur,c.destination,c.bordereau,acCat(c.cat),c.acheteur,x.code,x.nom,x.village,x.date,x.sacs,String(x.kg).replace('.',',')])}));
+    const csv='\ufeff'+rows.map(r=>r.map(c=>{let s=String(c??'');if(/^[=+\-@]/.test(s))s="'"+s;return '"'+s.replace(/"/g,'""')+'"'}).join(';')).join('\r\n');
+    const u=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),l=document.createElement('a');l.href=u;l.download='tracabilite.csv';l.click();setTimeout(()=>URL.revokeObjectURL(u),2000)}
+  else if(a==='sync'){if(FB)acSync();else toast('Mode démonstration : pas de serveur.')}
+  else{try{if(a==='users')await acUsers();else if(a==='newU')return await acNewUser();else if(a==='delU'){if(!arm(v))return;const{db}=await loadFB();await db.collection('users').doc(v).delete();AC.arm=null;await acUsers()}render()}catch(x){toast('Échec : '+(x.code||x.message))}}
+});
+acReady.then(()=>{if(S.user){render();if(FB&&navigator.onLine)acSync()}});
 </script>
 </body></html>
